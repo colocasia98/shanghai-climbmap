@@ -1063,9 +1063,41 @@ svg.leaflet-image-layer.leaflet-interactive path {
     return {left:x-padding,top:y-padding,right:x+width+padding,bottom:y+height+padding};
   }
   const overlaps=(a,b)=>a.left<b.right+1&&a.right+1>b.left&&a.top<b.bottom+1&&a.bottom+1>b.top;
+  function showSelectedName(marker){
+    if(svg.querySelector(`.venue-labels [data-venue-label="${selected}"]`))return;
+    const {x:width,y:height}=map.getSize();
+    const {left,top,right,bottom}=paintedBounds(marker);
+    if(right<-20||left>width+20||bottom<-20||top>height+20)return;
+    const name=document.createElementNS(svg.namespaceURI,'text');
+    name.setAttribute('class','venue-label selected-venue-label');
+    name.setAttribute('data-venue-label',selected);
+    name.textContent=byId.get(selected).name;
+    svg.appendChild(name);
+    const bounds=paintedBounds(name);
+    const labelWidth=bounds.right-bounds.left,labelHeight=bounds.bottom-bounds.top;
+    const x=(left+right-labelWidth)/2,y=(top+bottom-labelHeight)/2;
+    const candidates=[[x,top-4-labelHeight],[x,bottom+4],[right+4,y],[left-4-labelWidth,y]];
+    const occupied=Array.from(svg.querySelectorAll('.venue-labels text, [data-marker-type]'),paintedBounds);
+    let position,fewestOverlaps=Infinity;
+    for(const [candidateX,candidateY] of candidates){
+      const tx=Math.max(5,Math.min(candidateX,width-5-labelWidth));
+      const ty=Math.max(5,Math.min(candidateY,height-5-labelHeight));
+      const rect={left:tx,top:ty,right:tx+labelWidth,bottom:ty+labelHeight};
+      const collisions=occupied.filter(box=>overlaps(rect,box)).length;
+      if(collisions<fewestOverlaps){position=[tx,ty];fewestOverlaps=collisions;}
+      if(collisions===0)break;
+    }
+    name.setAttribute('x',position[0]-bounds.left);
+    name.setAttribute('y',position[1]-bounds.top);
+  }
   function highlightSelection(){
     svg.querySelector('.venue-markers [data-selected]')?.removeAttribute('data-selected');
-    if(selected!==null)svg.querySelector(`.venue-markers [data-venue="${selected}"]`)?.setAttribute('data-selected','');
+    svg.querySelector('.selected-venue-label')?.remove();
+    if(selected===null)return;
+    const marker=svg.querySelector(`.venue-markers [data-venue="${selected}"]`);
+    if(!marker)return;
+    marker.setAttribute('data-selected','');
+    showSelectedName(marker);
   }
   function render(){
     const size=map.getSize(),project=projection();
