@@ -734,6 +734,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     .index button:hover { color:var(--added); }
     footer { margin-top:18px; }
     .venue-overlay { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+    .venue-markers [data-selected] { stroke:#064a9f; }
     .venue-label { fill:#1e252b; stroke:#fff; stroke-width:4; paint-order:stroke; stroke-linejoin:round; font-size:12px; font-weight:500; }
     .error { color:light-dark(#a33224,#ffab9f); }
     @media(max-width:700px) { main { padding:12px; } #map { height:clamp(300px,51svh,470px); } .index { grid-template-columns:repeat(2,minmax(0,1fr)); } .picker input { font-size:16px; } }
@@ -867,7 +868,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   }
   buildLists();
   // GeoQ roads in China align with GCJ-02 coordinates projected onto Web Mercator.
-  const map=L.map('map',{zoomSnap:.25,minZoom:9,maxZoom:18,attributionControl:true}).setView([31.215,121.465],11.5);
+  const map=L.map('map',{zoomSnap:.25,minZoom:9,maxZoom:18,attributionControl:true,doubleClickZoom:false}).setView([31.215,121.465],11.5);
   map.attributionControl.setPrefix(false);
   const tiles=L.tileLayer('https://thematic.geoq.cn/arcgis/rest/services/ChinaOnlineStreetGray/MapServer/tile/{z}/{y}/{x}',{
     minZoom:9,maxZoom:18,crossOrigin:false,
@@ -1061,8 +1062,11 @@ svg.leaflet-image-layer.leaflet-interactive path {
       ?halfStroke*Number(style.strokeMiterlimit):halfStroke;
     return {left:x-padding,top:y-padding,right:x+width+padding,bottom:y+height+padding};
   }
-  const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
   const overlaps=(a,b)=>a.left<b.right+1&&a.right+1>b.left&&a.top<b.bottom+1&&a.bottom+1>b.top;
+  function highlightSelection(){
+    svg.querySelector('.venue-markers [data-selected]')?.removeAttribute('data-selected');
+    if(selected!==null)svg.querySelector(`.venue-markers [data-venue="${selected}"]`)?.setAttribute('data-selected','');
+  }
   function render(){
     const size=map.getSize(),project=projection();
     const topLeft=map.containerPointToLayerPoint([0,0]);
@@ -1070,21 +1074,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
     const projected=mapped.map(v=>({v,p:project([v.lng,v.lat])}));
     const visible=projected.filter(x=>x.p[0]>-20&&x.p[0]<size.x+20&&x.p[1]>-20&&x.p[1]<size.y+20);
     // Keep markers available beyond the viewport as Leaflet moves the pane during a drag.
-    const ordered=[...projected.filter(x=>x.v.id!==selected),...projected.filter(x=>x.v.id===selected)];
     let markerHtml='';
     const now=Date.now();
-    for(const {v,p:[x,y]} of ordered){
-      const m=markerStyle(v,now),isSelected=v.id===selected,hollow=m.fill==='none';
+    for(const {v,p:[x,y]} of projected){
+      const m=markerStyle(v,now),hollow=m.fill==='none';
       const starScale=hollow?hollowStarScale[m.shape]:undefined;
       const k=starScale??(hollow?0.85:1),r=Math.sqrt(MARK_AREA/Math.PI)*k;
-      const haloRadius=starScale?7:hollow?10:12;
-      if(isSelected)markerHtml+=`<circle cx="${x}" cy="${y}" r="${haloRadius}" fill="${hollow?m.stroke:m.fill}" fill-opacity=".2"/>`;
       const a=`data-venue="${v.id}" data-marker-type="${m.shape}" fill="${m.fill}" stroke="${m.stroke}" stroke-width="${m.strokeWidth}"${hollow?' stroke-linejoin="round"':''}`;
       const sp=shapePath(m.shape,x,y,k);
       if(sp)markerHtml+=`<path ${a} d="${sp}"/>`;
       else markerHtml+=`<circle ${a} cx="${x}" cy="${y}" r="${r}"/>`;
     }
-    const labelPoints=[...visible.filter(x=>x.v.id===selected),...(map.getZoom()>11.75?visible.filter(x=>x.v.id!==selected):[])];
+    const labelPoints=map.getZoom()>11.75?visible:[];
     const labelHtml=labelPoints.map(({v})=>`<text class="venue-label" data-venue-label="${v.id}">${escape(v.name)}</text>`).join('');
     svg.innerHTML=`<g class="venue-labels">${labelHtml}</g><g class="venue-markers">${markerHtml}</g>`;
     const occupied=Array.from(svg.querySelectorAll('[data-marker-type]'),paintedBounds);
@@ -1094,44 +1095,20 @@ svg.leaflet-image-layer.leaflet-interactive path {
     labels.forEach(label=>label.setAttribute('text-anchor','end'));
     const endBounds=labels.map(paintedBounds);
     labels.forEach((label,index)=>{
-      const {v,p:[x,y]}=labelPoints[index];
-      const isSelected=v.id===selected;
+      const {p:[x,y]}=labelPoints[index];
       const candidates=[
         [x+12,y-10,'start'],[x-12,y-10,'end'],
         [x+12,y+22,'start'],[x-12,y+22,'end']
       ];
-      if(isSelected){
-        const bounds=startBounds[index],marker=occupied.at(-1);
-        const centerX=clamp(x-(bounds.left+bounds.right)/2,5-bounds.left,size.x-5-bounds.right);
-        const centerY=y-(bounds.top+bounds.bottom)/2;
-        candidates.push(
-          [centerX,marker.top-3-bounds.bottom,'start'],
-          [centerX,marker.bottom+3-bounds.top,'start'],
-          [marker.right+3-bounds.left,centerY,'start'],
-          [marker.left-3-bounds.right,centerY,'start']
-        );
-        // If the nearby positions are blocked, try the closest free row in this column.
-        const rows=occupied
-          .filter(b=>b.left<centerX+bounds.right+1&&b.right+1>centerX+bounds.left)
-          .flatMap(b=>[b.top-2-bounds.bottom,b.bottom+2-bounds.top])
-          .sort((a,b)=>Math.abs(a-centerY)-Math.abs(b-centerY));
-        candidates.push(...rows.map(row=>[centerX,row,'start']));
-      }
-      let placement,fewestOverlaps=Infinity;
-      for(let [tx,ty,anchor] of candidates){
+      let placement;
+      for(const [tx,ty,anchor] of candidates){
         const bounds=(anchor==='end'?endBounds:startBounds)[index];
-        if(isSelected){
-          tx=clamp(tx,5-bounds.left,size.x-5-bounds.right);
-          ty=clamp(ty,5-bounds.top,size.y-5-bounds.bottom);
-        }
         const rect={left:tx+bounds.left,top:ty+bounds.top,right:tx+bounds.right,bottom:ty+bounds.bottom};
         if(rect.left<5||rect.right>size.x-5||rect.top<5||rect.bottom>size.y-5)continue;
-        const collisions=occupied.filter(b=>overlaps(rect,b)).length;
-        if(collisions===0||(isSelected&&collisions<fewestOverlaps)){
+        if(!occupied.some(b=>overlaps(rect,b))){
           placement={tx,ty,anchor,rect};
-          fewestOverlaps=collisions;
+          break;
         }
-        if(collisions===0)break;
       }
       if(!placement){
         label.remove();
@@ -1142,6 +1119,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       label.setAttribute('text-anchor',placement.anchor);
       occupied.push(placement.rect);
     });
+    highlightSelection();
     updateStatus();
   }
   function choose(id,{pan=true}={}){
@@ -1163,7 +1141,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     renderResetDetails(v);
     $('venue-detail').hidden=false;
     if(pan&&hasPoint(v))map.setView([v.lat,v.lng],Math.max(map.getZoom(),14),{animate:false});
-    render();
+    highlightSelection();
     if(pan){
       const heading=$('name');
       const rect=heading.getBoundingClientRect();
@@ -1176,15 +1154,24 @@ svg.leaflet-image-layer.leaflet-interactive path {
   // Refresh active reset markers while the map remains open.
   setInterval(()=>{render();if(selected!==null)renderResetDetails(byId.get(selected));},60000);
   map.on('moveend zoom resize',render);
-  map.on('click',event=>{
+  function venueAt(point){
     const project=projection();
     let nearest=null,dist=24;
     for(const v of mapped){
       const [x,y]=project([v.lng,v.lat]);
-      const d=Math.hypot(event.containerPoint.x-x,event.containerPoint.y-y);
+      const d=Math.hypot(point.x-x,point.y-y);
       if(d<dist){dist=d;nearest=v;}
     }
-    if(nearest)choose(nearest.id,{pan:false});
+    return nearest;
+  }
+  map.on('click',event=>{
+    const venue=venueAt(event.containerPoint);
+    if(venue&&venue.id!==selected)choose(venue.id,{pan:false});
+  });
+  map.on('dblclick',event=>{
+    if(venueAt(event.containerPoint))return;
+    const delta=event.originalEvent.shiftKey?-map.options.zoomDelta:map.options.zoomDelta;
+    map.setZoomAround(event.containerPoint,map.getZoom()+delta);
   });
   $('shanghai-amap').addEventListener('click',e=>{const b=e.target.closest('button[data-venue]');if(b)choose(b.dataset.venue);});
   function refreshFilters(){
