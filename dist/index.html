@@ -1076,7 +1076,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     for(const {v,p:[x,y]} of ordered){
       const m=markerStyle(v,now),isSelected=v.id===selected,hollow=m.fill==='none';
       const starScale=hollow?hollowStarScale[m.shape]:undefined;
-      const k=starScale??(isSelected?1.3:1)*(hollow?0.85:1),r=Math.sqrt(MARK_AREA/Math.PI)*k;
+      const k=starScale??(hollow?0.85:1),r=Math.sqrt(MARK_AREA/Math.PI)*k;
       const haloRadius=starScale?7:hollow?10:12;
       if(isSelected)markerHtml+=`<circle cx="${x}" cy="${y}" r="${haloRadius}" fill="${hollow?m.stroke:m.fill}" fill-opacity=".2"/>`;
       const a=`data-venue="${v.id}" data-marker-type="${m.shape}" fill="${m.fill}" stroke="${m.stroke}" stroke-width="${m.strokeWidth}"${hollow?' stroke-linejoin="round"':''}`;
@@ -1164,12 +1164,14 @@ svg.leaflet-image-layer.leaflet-interactive path {
     $('venue-detail').hidden=false;
     if(pan&&hasPoint(v))map.setView([v.lat,v.lng],Math.max(map.getZoom(),14),{animate:false});
     render();
-    const heading=$('name');
-    const rect=heading.getBoundingClientRect();
-    if(rect.top<0||rect.bottom+55>window.innerHeight){
-      heading.scrollIntoView({block:'center'});
+    if(pan){
+      const heading=$('name');
+      const rect=heading.getBoundingClientRect();
+      if(rect.top<0||rect.bottom+55>window.innerHeight){
+        heading.scrollIntoView({block:'center'});
+      }
+      heading.focus({preventScroll:true});
     }
-    if(pan)heading.focus({preventScroll:true});
   }
   // Refresh active reset markers while the map remains open.
   setInterval(()=>{render();if(selected!==null)renderResetDetails(byId.get(selected));},60000);
